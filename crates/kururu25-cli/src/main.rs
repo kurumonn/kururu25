@@ -1,46 +1,21 @@
 use std::env;
-use std::ffi::OsStr;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use codesearch_chunker::{LanguageChunker, TreeSitterChunker};
-use codesearch_core::{CodeChunk, Language, RepoId};
-use codesearch_index::{CodeIndex, IndexError, SearchHit};
+use codesearch_core::RepoId;
+use codesearch_index::SearchHit;
+use kururu25::{RepositoryError, RepositoryIndex, ScanStats};
 use thiserror::Error;
 
 const DEFAULT_LIMIT: usize = 3;
 const MAX_LIMIT: usize = 100;
-const MAX_SOURCE_BYTES: u64 = 1024 * 1024;
-const SKIP_DIRS: [&str; 8] = [
-    ".codesearch",
-    ".git",
-    ".venv",
-    "__pycache__",
-    "node_modules",
-    "target",
-    "vendor",
-    "venv",
-];
 
 #[derive(Debug, Error)]
 enum CliError {
     #[error("{0}")]
     Usage(String),
 
-    #[error("root is not a directory: {0}")]
-    InvalidRoot(PathBuf),
-
     #[error(transparent)]
-    Io(#[from] std::io::Error),
-
-    #[error("invalid repository-relative path: {0}")]
-    InvalidRelativePath(PathBuf),
-
-    #[error(transparent)]
-    Chunker(#[from] codesearch_chunker::ChunkError),
-
-    #[error(transparent)]
-    Index(#[from] IndexError),
+    Repository(#[from] RepositoryError),
 
     #[error(transparent)]
     Json(#[from] serde_json::Error),
@@ -58,21 +33,6 @@ struct SearchCommand {
     query: String,
     limit: usize,
     format: OutputFormat,
-}
-
-#[derive(Debug, Default)]
-struct ScanStats {
-    scanned_files: usize,
-    indexed_files: usize,
-    skipped_files: usize,
-    chunks: usize,
-}
-
-#[derive(Debug)]
-struct SourceFile {
-    path: String,
-    language: Language,
-    source: String,
 }
 
 fn main() {
@@ -196,134 +156,24 @@ fn next_value(args: &[String], index: &mut usize, flag: &str) -> Result<String, 
 }
 
 fn run_search(command: SearchCommand) -> Result<(), CliError> {
-    let root = fs::canonicalize(&command.root)?;
-    if !root.is_dir() {
-        return Err(CliError::InvalidRoot(root));
-    }
-
-    let repo_name = root
-        .file_name()
-        .and_then(OsStr::to_str)
-        .filter(|name| !name.is_empty())
-        .unwrap_or("repository");
-    let repo_id = RepoId::new(repo_name.to_owned());
-    let mut stats = ScanStats::default();
-    let mut source_files = Vec::new();
-    visit_directory(&root, &root, &mut source_files, &mut stats)?;
-
-    let chunker = TreeSitterChunker::default();
-    let mut chunks = Vec::<CodeChunk>::new();
-    for source_file in source_files {
-        let file_chunks = chunker.chunk(
-            &repo_id,
-            &source_file.path,
-            source_file.language,
-            &source_file.source,
-        )?;
-        if !file_chunks.is_empty() {
-            stats.indexed_files += 1;
-            stats.chunks += file_chunks.len();
-            chunks.extend(file_chunks);
-        }
-    }
-
-    let index = CodeIndex::in_memory()?;
-    let mut writer = index.writer()?;
-    writer.add_chunks(chunks.iter())?;
-    writer.commit()?;
-    drop(writer);
-    index.reload()?;
-
-    let hits = index.search(&command.query, command.limit)?;
+    let repository = RepositoryIndex::build(&command.root)?;
+    let hits = repository.search(&command.query, command.limit)?;
     match command.format {
-        OutputFormat::Json => print_json(&command, &root, &repo_id, &stats, &hits)?,
-        OutputFormat::Text => print_text(&command, &root, &stats, &hits),
+        OutputFormat::Json => print_json(
+            &command,
+            repository.root(),
+            repository.repo_id(),
+            repository.stats(),
+            &hits,
+        )?,
+        OutputFormat::Text => print_text(&command, repository.root(), repository.stats(), &hits),
     }
     Ok(())
-}
-
-fn visit_directory(
-    root: &Path,
-    current: &Path,
-    files: &mut Vec<SourceFile>,
-    stats: &mut ScanStats,
-) -> Result<(), CliError> {
-    let mut entries = fs::read_dir(current)?.collect::<Result<Vec<_>, _>>()?;
-    entries.sort_by_key(|entry| entry.path());
-
-    for entry in entries {
-        let path = entry.path();
-        let file_type = entry.file_type()?;
-        if file_type.is_symlink() {
-            stats.skipped_files += 1;
-            continue;
-        }
-
-        if file_type.is_dir() {
-            if should_skip_dir(entry.file_name().as_os_str()) {
-                continue;
-            }
-            visit_directory(root, &path, files, stats)?;
-            continue;
-        }
-
-        if !file_type.is_file() || Language::from_path(&path) == Language::Unknown {
-            continue;
-        }
-        stats.scanned_files += 1;
-
-        if entry.metadata()?.len() > MAX_SOURCE_BYTES {
-            stats.skipped_files += 1;
-            continue;
-        }
-
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(_) => {
-                stats.skipped_files += 1;
-                continue;
-            }
-        };
-        let source = match String::from_utf8(bytes) {
-            Ok(source) => source,
-            Err(_) => {
-                stats.skipped_files += 1;
-                continue;
-            }
-        };
-        let relative = path
-            .strip_prefix(root)
-            .map_err(|_| CliError::InvalidRelativePath(path.clone()))?;
-        let relative = normalize_relative_path(relative)?;
-        files.push(SourceFile {
-            path: relative,
-            language: Language::from_path(&path),
-            source,
-        });
-    }
-    Ok(())
-}
-
-fn normalize_relative_path(path: &Path) -> Result<String, CliError> {
-    let normalized = path.to_string_lossy().replace('\\', "/");
-    if normalized.is_empty()
-        || normalized.starts_with('/')
-        || normalized.split('/').any(|component| component == "..")
-    {
-        return Err(CliError::InvalidRelativePath(path.to_path_buf()));
-    }
-    Ok(normalized)
-}
-
-fn should_skip_dir(name: &OsStr) -> bool {
-    SKIP_DIRS
-        .iter()
-        .any(|candidate| name == OsStr::new(candidate))
 }
 
 fn print_json(
     command: &SearchCommand,
-    root: &Path,
+    root: &std::path::Path,
     repo_id: &RepoId,
     stats: &ScanStats,
     hits: &[SearchHit],
@@ -371,7 +221,12 @@ fn print_json(
     Ok(())
 }
 
-fn print_text(command: &SearchCommand, root: &Path, stats: &ScanStats, hits: &[SearchHit]) {
+fn print_text(
+    command: &SearchCommand,
+    root: &std::path::Path,
+    stats: &ScanStats,
+    hits: &[SearchHit],
+) {
     println!(
         "query={:?} root={} indexed_files={} chunks={} results={}",
         command.query,
@@ -401,11 +256,13 @@ fn print_help() {
 
 USAGE:
   kururu25 search --root PATH --query TEXT [--limit N] [--format json|text]
+  kururu25-mcp --root PATH
   kururu25 --version
 
 The default output is JSON and contains only the selected code chunks.
 The scanner supports Rust, Python, JavaScript, TypeScript, and TSX.
-It skips VCS/build/dependency directories, symlinks, binary files, and files over 1 MiB.
+It skips VCS/build/dependency directories, symlinks, secret/database files,
+binary files, and files over 1 MiB.
 "#
     );
 }
@@ -452,22 +309,5 @@ mod tests {
             ]))
             .is_err()
         );
-    }
-
-    #[test]
-    fn skips_dependency_and_build_directories() {
-        assert!(should_skip_dir(OsStr::new(".git")));
-        assert!(should_skip_dir(OsStr::new("node_modules")));
-        assert!(!should_skip_dir(OsStr::new("src")));
-    }
-
-    #[test]
-    fn normalizes_only_repository_relative_paths() {
-        assert_eq!(
-            normalize_relative_path(Path::new("src\\lib.rs")).unwrap(),
-            "src/lib.rs"
-        );
-        assert!(normalize_relative_path(Path::new("../outside.rs")).is_err());
-        assert!(normalize_relative_path(Path::new("/absolute.rs")).is_err());
     }
 }

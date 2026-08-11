@@ -69,6 +69,25 @@ cargo run -p kururu25 -- search \
 
 出力は検索上位chunkのコード、symbol、行範囲、`estimated_tokens`を含むJSONです。詳細な利用契約は[`AGENTS.md`](AGENTS.md)と[`docs/agent-integration.md`](docs/agent-integration.md)を参照してください。
 
+## MCP adapter
+
+MCP対応クライアントでは、同じ検索エンジンをstdioで公開できます。クライアントごとに検索形式を変えず、次の1コマンドをMCP server commandとして登録してください。
+
+```bash
+cargo run -p kururu25 --bin kururu25-mcp -- --root /path/to/repository
+```
+
+ビルド済みバイナリを使う場合は `target/debug/kururu25-mcp --root /path/to/repository`（Windowsは`target\\debug\\kururu25-mcp.exe`）です。stdoutはMCP JSON-RPC専用、診断ログはstderrです。
+
+公開するtoolは次の4つです。
+
+- `search_code` — BM25上位結果のmetadataと短いsnippet
+- `find_symbol` — exact symbol / symbol pathの検索
+- `get_context` — `chunk_id`とneighbor depth・token budgetによる局所context
+- `explain_search` — CLIと同じscoreとfield matchの説明
+
+server起動時に指定したrootだけをcanonicalizeして読み込みます。VCS/build/dependency、symlink、secret/database拡張子、1 MiB超のsourceは除外し、検索結果で全ファイルを返さず、必要な詳細を`get_context`へ分離します。
+
 ## Architecture
 
 ```text
@@ -94,6 +113,10 @@ codesearch-index
     |
     v
 SearchHit[]
+    |
+    +--> kururu25 CLI JSON
+    |
+    +--> kururu25-mcp (stdio / tools/list / tools/call)
 ```
 
 ## Chunking behavior
@@ -196,7 +219,6 @@ Tantivy側では展開済みtokenを空白区切りにし、`WhitespaceTokenizer
 
 - persistent index / crawler / `.gitignore` walker
 - notifyによるwatch mode
-- MCP server
 - symbol/call/import graph
 - semantic/vector retrieval
 - query synonym dictionary

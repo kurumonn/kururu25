@@ -28,6 +28,8 @@ If the binary is not on `PATH`, build it from this repository and invoke the res
 cargo run -q --manifest-path <kururu25>/Cargo.toml -p kururu25 -- search --root <repository-root> --query "<focused query>" --limit 3 --format json
 ```
 
+When the client supports MCP and `kururu25-mcp` is configured, prefer its `search_code` or `find_symbol` tool, then use `get_context` with the returned `chunk_id`. The MCP server command is `kururu25-mcp --root <repository-root>`; the CLI remains the fallback for clients without MCP support.
+
 ## Safety and truthfulness
 
 - Keep `--root` at the intended repository root; the CLI returns source code from that root.
