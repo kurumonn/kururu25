@@ -1,0 +1,17 @@
+[package]
+name = "kururu25"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "kururu25"
+path = "src/main.rs"
+
+[dependencies]
+codesearch-core = { path = "../codesearch-core" }
+codesearch-chunker = { path = "../codesearch-chunker" }
+codesearch-index = { path = "../codesearch-index" }
+serde_json.workspace = true
+thiserror.workspace = true

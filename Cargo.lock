@@ -508,6 +508,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kururu25"
+version = "0.1.0"
+dependencies = [
+ "codesearch-chunker",
+ "codesearch-core",
+ "codesearch-index",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "levenshtein_automata"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

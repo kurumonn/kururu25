@@ -4,6 +4,7 @@ members = [
     "crates/codesearch-core",
     "crates/codesearch-chunker",
     "crates/codesearch-index",
+    "crates/kururu25-cli",
 ]
 
 [workspace.package]

@@ -55,6 +55,20 @@ cargo run -p codesearch-index --example demo
 
 デモはPythonコードをTree-sitterでchunk化し、in-memory Tantivy indexへ投入して、`email OTP expiration` を検索します。
 
+## Agent CLI
+
+Claude Code、Codex、Geminiなど複数のAIエージェントから同じローカル検索を使えるよう、`kururu25` CLIを提供します。
+
+```bash
+cargo run -p kururu25 -- search \
+  --root /path/to/repository \
+  --query "authentication token expiration" \
+  --limit 3 \
+  --format json
+```
+
+出力は検索上位chunkのコード、symbol、行範囲、`estimated_tokens`を含むJSONです。詳細な利用契約は[`AGENTS.md`](AGENTS.md)と[`docs/agent-integration.md`](docs/agent-integration.md)を参照してください。
+
 ## Architecture
 
 ```text
@@ -180,7 +194,7 @@ Tantivy側では展開済みtokenを空白区切りにし、`WhitespaceTokenizer
 
 このMVPには、意図的に次をまだ含めていません。
 
-- CLI / crawler / `.gitignore` walker
+- persistent index / crawler / `.gitignore` walker
 - notifyによるwatch mode
 - MCP server
 - symbol/call/import graph
@@ -199,4 +213,3 @@ Tantivy側では展開済みtokenを空白区切りにし、`WhitespaceTokenizer
 - `cargo build --workspace --all-targets`
 - `cargo test --workspace`
 - `cargo clippy --workspace --all-targets --all-features`
-
