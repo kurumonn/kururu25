@@ -1,0 +1,16 @@
+[package]
+name = "codesearch-index"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+codesearch-core = { path = "../codesearch-core" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tantivy.workspace = true
+
+[dev-dependencies]
+codesearch-chunker = { path = "../codesearch-chunker" }
